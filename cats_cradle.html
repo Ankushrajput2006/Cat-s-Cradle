@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cat's Cradle – Neon Hand Strings</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Inter:wght@300;400&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width:100%; height:100%; overflow:hidden; background:#020810; font-family:'Inter',sans-serif; color:#fff; }
+
+    /* CRT scanlines */
+    body::after {
+      content:''; position:fixed; inset:0; pointer-events:none; z-index:999;
+      background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.15) 2px, rgba(0,0,0,0.15) 4px);
+    }
+
+    /* Video: mirrored, fills background */
+    #vid {
+      position:fixed; inset:0; width:100%; height:100%;
+      object-fit:cover; transform:scaleX(-1);
+      opacity:0.18; z-index:0;
+      display:none; /* shown after camera starts */
+    }
+
+    #canvas-wrap { position:fixed; inset:0; z-index:1; }
+    #canvas-wrap canvas { display:block; }
+
+    /* ── HUD ── */
+    #hud {
+      position:fixed; top:0; left:0; right:0; z-index:50;
+      display:flex; align-items:center; justify-content:space-between;
+      padding:12px 22px;
+      background:rgba(2,8,22,0.85);
+      border-bottom:1px solid rgba(0,245,255,0.18);
+      backdrop-filter:blur(12px);
+    }
+    #hud h1 {
+      font-family:'Orbitron',monospace; font-size:1rem; font-weight:900; letter-spacing:.12em;
+      background:linear-gradient(90deg,#00f5ff,#ff00cc,#ffee00);
+      -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;
+    }
+    .badge {
+      font-family:'Orbitron',monospace; font-size:.62rem; letter-spacing:.1em;
+      padding:4px 10px; border-radius:4px; border:1px solid; margin-left:10px;
+    }
+    #s-badge { border-color:#00f5ff; color:#00f5ff; background:rgba(0,245,255,.07); }
+    #s-badge.on { border-color:#00ff88; color:#00ff88; background:rgba(0,255,136,.07); box-shadow:0 0 8px rgba(0,255,136,.3); }
+    #h-badge { border-color:#ff00cc; color:#ff00cc; background:rgba(255,0,204,.07); }
+
+    /* ── Bottom bar ── */
+    #bar {
+      position:fixed; bottom:0; left:0; right:0; z-index:50;
+      padding:8px 22px;
+      background:rgba(2,8,22,0.85); border-top:1px solid rgba(0,245,255,0.18);
+      backdrop-filter:blur(12px);
+      display:flex; align-items:center; justify-content:center; gap:28px;
+      font-size:.68rem; letter-spacing:.07em; color:rgba(255,255,255,.4);
+    }
+    .bi { display:flex; align-items:center; gap:8px; }
+    .bd { width:7px; height:7px; border-radius:50%; }
+
+    /* ── Overlays ── */
+    .overlay {
+      position:fixed; inset:0; z-index:200;
+      display:flex; flex-direction:column; align-items:center; justify-content:center; gap:24px;
+      padding:24px; text-align:center;
+    }
+    .overlay-bg {
+      background:radial-gradient(ellipse at center,#0a1628 0%,#020810 70%);
+    }
+    .overlay h2 {
+      font-family:'Orbitron',monospace; font-size:clamp(1.4rem,3.5vw,2.6rem); font-weight:900; line-height:1.2;
+      background:linear-gradient(135deg,#00f5ff 0%,#ff00cc 50%,#ffee00 100%);
+      -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;
+    }
+    .overlay p { color:rgba(255,255,255,.55); font-size:.88rem; max-width:420px; line-height:1.65; }
+    .grid-bg {
+      position:absolute; inset:0; pointer-events:none;
+      background-image:linear-gradient(rgba(0,245,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(0,245,255,.04) 1px,transparent 1px);
+      background-size:50px 50px;
+    }
+    .glow-blob {
+      position:absolute; width:360px; height:360px; border-radius:50%;
+      background:radial-gradient(circle,rgba(0,245,255,.07) 0%,transparent 70%);
+      pointer-events:none; animation:blob 4s ease-in-out infinite;
+    }
+    @keyframes blob { 0%,100%{transform:scale(1);opacity:.6} 50%{transform:scale(1.3);opacity:1} }
+
+    .neo-btn {
+      font-family:'Orbitron',monospace; font-size:.82rem; font-weight:700; letter-spacing:.15em;
+      padding:13px 36px; border:none; cursor:pointer; border-radius:6px;
+      background:linear-gradient(135deg,#00f5ff,#ff00cc); color:#000;
+      transition:transform .2s,box-shadow .2s;
+      box-shadow:0 0 22px rgba(0,245,255,.45),0 0 44px rgba(255,0,204,.2);
+    }
+    .neo-btn:hover { transform:scale(1.06); box-shadow:0 0 32px rgba(0,245,255,.65),0 0 64px rgba(255,0,204,.4); }
+    .neo-btn:active { transform:scale(.97); }
+    .neo-btn:disabled { opacity:.5; cursor:not-allowed; transform:none; }
+
+    #err-box {
+      background:rgba(255,40,40,.12); border:1px solid rgba(255,60,60,.4);
+      border-radius:6px; padding:14px 22px; font-size:.8rem; color:#ff6666;
+      max-width:480px; line-height:1.6; display:none;
+    }
+
+    /* ── File-protocol warning ── */
+    #file-warn {
+      position:fixed; inset:0; z-index:300;
+      background:rgba(2,8,22,.97); backdrop-filter:blur(16px);
+      display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; padding:32px;
+      display:none; /* shown by JS if needed */
+    }
+    #file-warn h2 { font-family:'Orbitron',monospace; font-size:1.5rem; color:#ff00cc; }
+    #file-warn .step {
+      background:rgba(0,245,255,.06); border:1px solid rgba(0,245,255,.2);
+      border-radius:8px; padding:18px 28px; max-width:520px; font-size:.85rem; line-height:1.8; color:#ccc;
+    }
+    #file-warn .step code {
+      background:rgba(0,245,255,.15); color:#00f5ff; padding:2px 8px; border-radius:4px;
+      font-family:monospace; font-size:.9em;
+    }
+    #file-warn .step b { color:#fff; }
+
+    #loading-bar {
+      width:200px; height:3px; background:rgba(255,255,255,.1); border-radius:2px; overflow:hidden; display:none;
+    }
+    #loading-fill { height:100%; width:0%; background:linear-gradient(90deg,#00f5ff,#ff00cc); border-radius:2px; transition:width .3s; }
+    #loading-msg { font-family:'Orbitron',monospace; font-size:.62rem; color:#00f5ff; letter-spacing:.1em; opacity:0; transition:opacity .4s; }
+
+    .hidden { display:none !important; }
+    .fade-out { animation:fadeOut .7s forwards; }
+    @keyframes fadeOut { to{opacity:0;pointer-events:none} }
+  </style>
+</head>
+<body>
+
+<!-- Video background (low opacity silhouette) -->
+<video id="vid" autoplay playsinline muted></video>
+
+<!-- Canvas -->
+<div id="canvas-wrap"></div>
+
+<!-- HUD -->
+<div id="hud">
+  <h1>CAT'S CRADLE // NEON</h1>
+  <div style="display:flex;align-items:center">
+    <div class="badge" id="s-badge">STANDBY</div>
+    <div class="badge" id="h-badge">HANDS: 0</div>
+  </div>
+</div>
+
+<!-- Bottom bar -->
+<div id="bar">
+  <div class="bi"><div class="bd" style="background:#00f5ff;box-shadow:0 0 6px #00f5ff"></div>FINGER JOINTS</div>
+  <div class="bi"><div class="bd" style="background:#ff00cc;box-shadow:0 0 6px #ff00cc"></div>NEON STRINGS</div>
+  <div class="bi"><div class="bd" style="background:#ffee00;box-shadow:0 0 6px #ffee00"></div>TOUCH = PARTICLE BURST</div>
+</div>
+
+<!-- File:// Warning Screen -->
+<div id="file-warn">
+  <h2>⚠ CAMERA BLOCKED</h2>
+  <p style="color:rgba(255,255,255,.5);font-size:.85rem">Browsers block camera access when opening HTML files directly.<br/>You must open this via a local web server.</p>
+  <div class="step">
+    <b>Step 1 —</b> A server is already running. Open a <b>new browser tab</b> and go to:<br/><br/>
+    <code>http://localhost:8080/cats_cradle.html</code><br/><br/>
+    <b>Step 2 —</b> Click <b>ACTIVATE CAMERA</b> and allow camera access when prompted.<br/><br/>
+    <b>If the server isn't running yet:</b> Open PowerShell in your APEX folder and run:<br/>
+    <code>python -m http.server 8080</code>
+  </div>
+</div>
+
+<!-- Splash Screen -->
+<div class="overlay overlay-bg" id="splash">
+  <div class="grid-bg"></div>
+  <div class="glow-blob"></div>
+  <h2>CAT'S CRADLE<br/>NEON STRINGS</h2>
+  <p>Raise both hands in front of your camera. Neon strings stretch between your fingertips. Touch fingertips together to trigger particle explosions!</p>
+  <button class="neo-btn" id="start-btn" onclick="startApp()">ACTIVATE CAMERA</button>
+  <div id="err-box"></div>
+  <div id="loading-bar"><div id="loading-fill"></div></div>
+  <div id="loading-msg">LOADING HAND TRACKING MODEL…</div>
+</div>
+
+<script>
+// ─── State ───────────────────────────────────────────────────────
+let handsModel = null;
+let handsResults = null;
+let p5inst = null;
+let appReady = false;
+const TIPS = [4,8,12,16,20];
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const COLORS = [[0,245,255],[80,0,255],[255,0,204],[255,110,0],[255,238,0]];
+let particles = [];
+const touchCD = {};
+
+// ─── Detect file:// protocol immediately ────────────────────────
+if (!location.protocol.startsWith('http')) {
+  document.getElementById('file-warn').style.display = 'flex';
+  document.getElementById('splash').style.display = 'none';
+}
+
+// ─── Particle ────────────────────────────────────────────────────
+class Particle {
+  constructor(x,y,col){
+    this.x=x; this.y=y; this.col=col;
+    const a=Math.random()*Math.PI*2, s=2+Math.random()*6;
+    this.vx=Math.cos(a)*s; this.vy=Math.sin(a)*s;
+    this.life=1; this.decay=.018+Math.random()*.024;
+    this.sz=2+Math.random()*5; this.g=.05+Math.random()*.04;
+  }
+  step(){ this.x+=this.vx; this.y+=this.vy; this.vy+=this.g; this.vx*=.97; this.life-=this.decay; this.sz*=.96; }
+  get alive(){ return this.life>0&&this.sz>.3; }
+}
+function burst(x,y,col,n=45){
+  for(let i=0;i<n;i++) particles.push(new Particle(x,y,col));
+}
+
+// ─── Start ───────────────────────────────────────────────────────
+async function startApp(){
+  const btn   = document.getElementById('start-btn');
+  const errBox= document.getElementById('err-box');
+  const ldBar = document.getElementById('loading-bar');
+  const ldFil = document.getElementById('loading-fill');
+  const ldMsg = document.getElementById('loading-msg');
+
+  btn.disabled = true;
+  btn.textContent = 'REQUESTING CAMERA…';
+  errBox.style.display = 'none';
+  ldMsg.style.opacity = '1';
+  ldMsg.textContent = 'REQUESTING CAMERA PERMISSION…';
+
+  // ── 1. Get camera stream ───────────────────────────────────────
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video:{ width:{ideal:1280}, height:{ideal:720}, facingMode:'user' },
+      audio:false
+    });
+  } catch(e){
+    let msg = '❌ ' + (e.message || e.name);
+    if(e.name==='NotAllowedError') msg = '❌ Camera permission denied.\nClick the camera icon in the address bar and choose "Allow", then try again.';
+    if(e.name==='NotFoundError')   msg = '❌ No camera found. Please connect a webcam.';
+    if(e.name==='NotReadableError') msg = '❌ Camera is already in use by another app. Close other video apps and try again.';
+    errBox.textContent = msg;
+    errBox.style.display = 'block';
+    btn.textContent = 'RETRY';
+    btn.disabled = false;
+    ldMsg.style.opacity = '0';
+    return;
+  }
+
+  // ── 2. Attach stream to video ──────────────────────────────────
+  const vid = document.getElementById('vid');
+  vid.srcObject = stream;
+  vid.style.display = 'block';
+  await new Promise(res => { vid.onloadedmetadata = () => { vid.play().then(res).catch(res); }; });
+
+  ldMsg.textContent = 'LOADING HAND TRACKING MODEL…';
+  ldBar.style.display = 'block';
+  ldFil.style.width = '30%';
+
+  // ── 3. Init MediaPipe Hands ────────────────────────────────────
+  try {
+    handsModel = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+    handsModel.setOptions({ maxNumHands:2, modelComplexity:1, minDetectionConfidence:.65, minTrackingConfidence:.55 });
+    handsModel.onResults(onResults);
+    ldFil.style.width = '60%';
+    // Prime the model with one frame
+    await handsModel.send({ image: vid });
+    ldFil.style.width = '100%';
+  } catch(e){
+    errBox.textContent = '❌ Could not load hand tracking model. Check your internet connection.';
+    errBox.style.display = 'block';
+    btn.textContent = 'RETRY';
+    btn.disabled = false;
+    ldMsg.style.opacity = '0';
+    stream.getTracks().forEach(t=>t.stop());
+    return;
+  }
+
+  // ── 4. Start frame loop ────────────────────────────────────────
+  let running = true;
+  (async function loop(){
+    while(running){
+      if(vid.readyState >= 2 && handsModel){
+        try { await handsModel.send({ image:vid }); } catch(_){}
+      }
+      await new Promise(r=>requestAnimationFrame(r));
+    }
+  })();
+
+  // ── 5. Launch p5 ──────────────────────────────────────────────
+  appReady = true;
+  p5inst = new p5(sketch, document.getElementById('canvas-wrap'));
+
+  // ── 6. Hide splash ────────────────────────────────────────────
+  const splash = document.getElementById('splash');
+  splash.classList.add('fade-out');
+  setTimeout(()=>{ splash.style.display='none'; }, 750);
+}
+
+// ─── MediaPipe callback ───────────────────────────────────────────
+function onResults(res){
+  handsResults = res;
+  const n = res.multiHandLandmarks ? res.multiHandLandmarks.length : 0;
+  document.getElementById('h-badge').textContent = `HANDS: ${n}`;
+  const b = document.getElementById('s-badge');
+  b.textContent = n>0 ? 'TRACKING' : 'ACTIVE';
+  b.classList.toggle('on', n>0);
+}
+
+// ─── Get hand by MediaPipe label ─────────────────────────────────
+function getHand(label){
+  if(!handsResults||!handsResults.multiHandLandmarks) return null;
+  for(let i=0;i<handsResults.multiHandLandmarks.length;i++){
+    if(handsResults.multiHandedness[i].label===label)
+      return handsResults.multiHandLandmarks[i];
+  }
+  return null;
+}
+
+// ─── Smooth storage ───────────────────────────────────────────────
+const smoothed = {};
+function smooth(key, raw, factor=0.3){
+  if(!raw){ smoothed[key]=null; return null; }
+  if(!smoothed[key]){ smoothed[key]=raw.map(l=>({x:l.x,y:l.y,z:l.z})); return smoothed[key]; }
+  raw.forEach((l,i)=>{
+    smoothed[key][i].x += (l.x-smoothed[key][i].x)*factor;
+    smoothed[key][i].y += (l.y-smoothed[key][i].y)*factor;
+    smoothed[key][i].z += (l.z-smoothed[key][i].z)*factor;
+  });
+  return smoothed[key];
+}
+
+// ═══════════════════════════════════════════════════════════════
+// p5 SKETCH
+// ═══════════════════════════════════════════════════════════════
+const sketch = p => {
+  let t = 0;
+
+  // map landmark → canvas (mirrored)
+  const lc = lm => ({ x: p.width - lm.x*p.width, y: lm.y*p.height });
+
+  // neon color ramp
+  function nc(v, a=255){
+    v = Math.max(0,Math.min(1,v));
+    const idx = v*(COLORS.length-1);
+    const lo=Math.floor(idx), hi=Math.min(lo+1,COLORS.length-1), f=idx-lo;
+    return p.color(
+      p.lerp(COLORS[lo][0],COLORS[hi][0],f),
+      p.lerp(COLORS[lo][1],COLORS[hi][1],f),
+      p.lerp(COLORS[lo][2],COLORS[hi][2],f),a
+    );
+  }
+
+  // glow line
+  function gLine(x1,y1,x2,y2,col,w,blur){
+    const ctx=p.drawingContext, r=p.red(col),g=p.green(col),b=p.blue(col);
+    ctx.save(); ctx.shadowColor=`rgba(${r},${g},${b},.9)`; ctx.shadowBlur=blur;
+    p.strokeWeight(w); p.stroke(col); p.line(x1,y1,x2,y2); ctx.restore();
+  }
+
+  // glow dot
+  function gDot(x,y,col,sz,blur){
+    const ctx=p.drawingContext, r=p.red(col),g=p.green(col),b=p.blue(col);
+    ctx.save(); ctx.shadowColor=`rgba(${r},${g},${b},1)`; ctx.shadowBlur=blur;
+    p.noStroke(); p.fill(col); p.ellipse(x,y,sz,sz); ctx.restore();
+  }
+
+  // draw hand skeleton + joints
+  function drawHand(lms, hi){
+    if(!lms) return;
+    const pts = lms.map(lc);
+    BONES.forEach(([a,b])=>{
+      gLine(pts[a].x,pts[a].y,pts[b].x,pts[b].y, nc(b/21,130), 1.4, 8);
+    });
+    pts.forEach((pt,i)=>{
+      const isTip=TIPS.includes(i);
+      const col=nc(i/20+hi*.05);
+      p.noStroke(); p.fill(255,255,255,200); p.ellipse(pt.x,pt.y,isTip?5:3,isTip?5:3);
+      gDot(pt.x,pt.y,col,isTip?11:5,isTip?22:10);
+    });
+  }
+
+  // draw cradle strings
+  function drawStrings(L,R){
+    if(!L||!R) return;
+    const lp=L.map(lc), rp=R.map(lc);
+    const now=Date.now();
+
+    TIPS.forEach((ti,fi)=>{
+      const a=lp[ti], b=rp[ti];
+      const dist=Math.hypot(b.x-a.x,b.y-a.y);
+      const str=Math.min(dist/Math.hypot(p.width,p.height)*.65,1);
+      const col=nc(str+fi*.07);
+      const w=p.map(str,0,1,5,1.2);
+      const mx=(a.x+b.x)/2+Math.sin(t*.8+fi*1.1)*9*(1-str);
+      const my=(a.y+b.y)/2+Math.cos(t*.55+fi*.9)*7*(1-str);
+      const ctx=p.drawingContext;
+      const r=p.red(col),g=p.green(col),bv=p.blue(col);
+
+      // Main glow string
+      ctx.save(); ctx.shadowColor=`rgba(${r},${g},${bv},1)`; ctx.shadowBlur=20+str*22;
+      p.noFill(); p.strokeWeight(w); p.stroke(col);
+      p.beginShape(); p.curveVertex(a.x,a.y); p.curveVertex(a.x,a.y);
+      p.curveVertex(mx,my); p.curveVertex(b.x,b.y); p.curveVertex(b.x,b.y); p.endShape();
+      ctx.restore();
+
+      // Bright laser core
+      ctx.save(); ctx.shadowColor='rgba(255,255,255,.5)'; ctx.shadowBlur=4;
+      p.strokeWeight(w*.28); p.stroke(255,255,255,170);
+      p.beginShape(); p.curveVertex(a.x,a.y); p.curveVertex(a.x,a.y);
+      p.curveVertex(mx,my); p.curveVertex(b.x,b.y); p.curveVertex(b.x,b.y); p.endShape();
+      ctx.restore();
+
+      // Touch → burst
+      const key=`f${fi}`, last=touchCD[key]||0;
+      if(dist<32 && now-last>400){
+        touchCD[key]=now;
+        const ex=(a.x+b.x)/2, ey=(a.y+b.y)/2;
+        burst(ex,ey,col,60); burst(ex,ey,p.color(255,255,255),14);
+      }
+    });
+
+    // Cross-strings (cat's cradle pattern)
+    [[TIPS[0],TIPS[4]],[TIPS[1],TIPS[3]],[TIPS[4],TIPS[0]]].forEach(([li,ri],ci)=>{
+      gLine(lp[li].x,lp[li].y,rp[ri].x,rp[ri].y,nc(.5+ci*.2,90),.7,8);
+    });
+  }
+
+  // ambient grid
+  function grid(){
+    const pulse=(Math.sin(t*.4)*.5+.5);
+    p.strokeWeight(.35);
+    const step=58;
+    for(let x=0;x<=p.width;x+=step){
+      p.stroke(0,245,255,(10-(Math.abs(x-p.width/2)/(p.width/2))*8)*pulse);
+      p.line(x,0,x,p.height);
+    }
+    for(let y=0;y<=p.height;y+=step){
+      p.stroke(0,245,255,(10-(Math.abs(y-p.height/2)/(p.height/2))*8)*pulse);
+      p.line(0,y,p.height,y);
+    }
+  }
+
+  p.setup = () => {
+    const c=p.createCanvas(p.windowWidth,p.windowHeight);
+    c.parent('canvas-wrap');
+    p.pixelDensity(Math.min(window.devicePixelRatio,2));
+    p.frameRate(60);
+  };
+  p.windowResized = () => p.resizeCanvas(p.windowWidth,p.windowHeight);
+
+  p.draw = () => {
+    t += .016;
+    // Deep midnight blue background with motion blur
+    p.background(2,8,22,210);
+
+    // Vignette
+    const ctx=p.drawingContext;
+    const cx=p.width/2,cy=p.height/2;
+    const vg=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.hypot(cx,cy));
+    vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,'rgba(0,0,0,.5)');
+    ctx.save(); ctx.fillStyle=vg; ctx.fillRect(0,0,p.width,p.height); ctx.restore();
+
+    grid();
+
+    if(!appReady){ idleAnim(); return; }
+
+    const L = smooth('L', getHand('Left'));
+    const R = smooth('R', getHand('Right'));
+    drawHand(L,0); drawHand(R,1);
+    drawStrings(L,R);
+
+    // Particles
+    particles = particles.filter(pt=>pt.alive);
+    particles.forEach(pt=>{
+      pt.step();
+      const r=p.red(pt.col),g=p.green(pt.col),b=p.blue(pt.col);
+      ctx.save(); ctx.shadowColor=`rgba(${r},${g},${b},${pt.life})`; ctx.shadowBlur=14;
+      p.noStroke(); p.fill(r,g,b,pt.life*255); p.ellipse(pt.x,pt.y,pt.sz,pt.sz);
+      ctx.restore();
+    });
+
+    // FPS
+    p.fill(255,255,255,22); p.noStroke(); p.textSize(10);
+    p.textAlign(p.RIGHT,p.BOTTOM);
+    p.text(`${Math.round(p.frameRate())} fps`,p.width-14,p.height-14);
+  };
+
+  function idleAnim(){
+    const cx=p.width/2,cy=p.height/2;
+    for(let i=0;i<5;i++){
+      const a=t*.6+i*(Math.PI*2/5);
+      const r=80+Math.sin(t+i)*14;
+      const x=cx+Math.cos(a)*r, y=cy+Math.sin(a)*r;
+      gDot(x,y,nc(i/5),11,22);
+      const a2=t*.6+((i+2)%5)*(Math.PI*2/5);
+      const r2=80+Math.sin(t+(i+2)%5)*14;
+      gLine(x,y,cx+Math.cos(a2)*r2,cy+Math.sin(a2)*r2,nc(i/5,110),1,14);
+    }
+  }
+};
+</script>
+</body>
+</html>
